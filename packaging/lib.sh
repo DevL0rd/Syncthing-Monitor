@@ -8,6 +8,7 @@ UPDATE_LIB_DIR="/usr/lib/$UPDATE_ID"
 UPDATE_STATE_DIR="/var/lib/$UPDATE_ID"
 UPDATE_USER_STATE_DIR="$HOME/.local/state/$UPDATE_ID"
 UPDATE_PENDING="$UPDATE_USER_STATE_DIR/update-pending"
+UPDATE_USER_LOG="$UPDATE_USER_STATE_DIR/update.log"
 UPDATE_SOURCE_COPY="${XDG_DATA_HOME:-$HOME/.local/share}/$UPDATE_ID/source"
 UPDATE_GIT_ENV=(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15")
 UPDATE_LEGACY_HOOK="/etc/pacman.d/hooks/$UPDATE_ID-update.hook"
@@ -204,7 +205,7 @@ unregister_system_updates() {
     if $reload; then
         systemctl --user daemon-reload
     fi
-    rm -f "$UPDATE_PENDING"
+    rm -f "$UPDATE_PENDING" "$UPDATE_USER_LOG"
     rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/syncthing-monitor/installer" "$UPDATE_SOURCE_COPY"
     remove_empty_directory "${XDG_DATA_HOME:-$HOME/.local/share}/syncthing-monitor"
 }
@@ -227,8 +228,32 @@ pull_checkout() {
         && checkout_git "$checkout" submodule update --init --recursive --quiet
 }
 
+notification_runner() {
+    "$@"
+}
+
+send_notification() {
+    local title=$1 body=$2 icon=$3 hints=$4 timeout=$5 error
+    if ! error=$(notification_runner gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.Notify "$UPDATE_TITLE" 0 "$icon" "$title" "$body" '[]' "$hints" "$timeout" 2>&1 >/dev/null); then
+        printf '%s: could not send the "%s" desktop notification: %s\n' "$UPDATE_ID" "$title" "$error" >&2
+    fi
+    return 0
+}
+
 notify_updated() {
     rm -f "$UPDATE_PENDING"
-    gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
-        --method org.freedesktop.Notifications.Notify "$UPDATE_TITLE" 0 system-software-update "$UPDATE_TITLE updated" "$1" '[]' '{}' 10000 >/dev/null 2>&1 || true
+    send_notification "$UPDATE_TITLE updated" "$1" system-software-update '{}' 10000
+}
+
+notify_update_failed() {
+    send_notification "$UPDATE_TITLE update failed" \
+        "The automatic update after a system update failed, so $UPDATE_TITLE may be broken. Read the log in $2, then run ./install.sh in $1 to retry." \
+        dialog-error "{'urgency': <byte 2>}" 0
+}
+
+notify_update_skipped() {
+    send_notification "$UPDATE_TITLE update skipped" \
+        "The last automatic update failed for the current system and sources, so it was not tried again and $UPDATE_TITLE may be broken. Read the log in $2, then run ./install.sh in $1 to retry." \
+        dialog-error "{'urgency': <byte 2>}" 0
 }

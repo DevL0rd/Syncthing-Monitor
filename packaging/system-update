@@ -23,6 +23,7 @@ source "$SUPPORT/lib.sh"
 [[ -r $STATE_FILE ]] || exit 0
 state_dir=$(dirname "$STATE_FILE")
 failed_file="$state_dir/update-failed"
+update_log="$state_dir/update.log"
 exec 9>"$state_dir/update.lock"
 if ! flock -n 9; then
     log "another update is already running, skipping"
@@ -40,6 +41,10 @@ as_owner() {
     runuser -u "$owner" -- env -i HOME="$home" USER="$owner" LOGNAME="$owner" PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" \
         LANG="${LANG:-C.UTF-8}" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
         GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15" "$@"
+}
+
+notification_runner() {
+    as_owner "$@"
 }
 
 git_owner() {
@@ -85,13 +90,19 @@ fi
 inputs="$(git_owner rev-parse HEAD) $fingerprint"
 if [[ $(cat "$failed_file" 2>/dev/null) == "$inputs" ]]; then
     log "last update failed for these inputs, skipping; run ./install.sh to retry"
+    notify_update_skipped "$checkout" "$update_log"
     exit 0
 fi
+exec > >(tee "$update_log") 2>&1
 install -Dm755 "$checkout/packaging/system-update" "$UPDATE_LIB_DIR/system-update"
 install_update_hook "$checkout" "$manager"
 if [[ -z $installer || ! -x $installer/install.sh ]]; then
     log "$installer/install.sh is missing, run ./install.sh again to finish updating $TITLE"
-    exit 0
+    printf '%s\n' "$inputs" >"$failed_file"
+    send_notification "$TITLE update failed" \
+        "The automatic update after a system update could not finish because the installer ${installer:-recorded for it}/install.sh is missing, so $TITLE may be broken. Read the log in $update_log, then run ./install.sh in $checkout to repair the updater." \
+        dialog-error "{'urgency': <byte 2>}" 0
+    exit 1
 fi
 if [[ ! -S /run/user/$uid/bus ]]; then
     as_owner mkdir -p "$home/.local/state/$UPDATE_ID"
@@ -106,4 +117,5 @@ if as_owner env SYNCTHING_MONITOR_SOURCE_DIR="$checkout" SYNCTHING_MONITOR_INSTA
 else
     printf '%s\n' "$inputs" >"$failed_file"
     log "the update failed, it will not be retried until the source changes"
+    notify_update_failed "$checkout" "$update_log"
 fi

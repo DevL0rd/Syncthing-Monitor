@@ -104,9 +104,15 @@ configure_local_file_access() {
 
 if ${LOGIN_UPDATE}; then
     pull_checkout "${SOURCE_DIR}" || exit 0
+    mkdir -p -- "${UPDATE_USER_STATE_DIR}"
+    exec > >(tee "${UPDATE_USER_LOG}") 2>&1
     stage_installer
-    exec env SYNCTHING_MONITOR_SOURCE_DIR="${SOURCE_DIR}" SYNCTHING_MONITOR_INSTALL_SUPPORT="${INSTALLER_RUNTIME}/packaging" \
-        "${INSTALLER_RUNTIME}/install.sh" --system-update
+    if ! env SYNCTHING_MONITOR_SOURCE_DIR="${SOURCE_DIR}" SYNCTHING_MONITOR_INSTALL_SUPPORT="${INSTALLER_RUNTIME}/packaging" \
+        "${INSTALLER_RUNTIME}/install.sh" --system-update; then
+        notify_update_failed "${SOURCE_DIR}" "${UPDATE_USER_LOG}"
+        exit 1
+    fi
+    exit 0
 fi
 
 if ! ${AUR} && ! ${SKIP_DEPS} && ! ${SYSTEM_UPDATE}; then
