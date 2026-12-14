@@ -58,7 +58,7 @@ Kirigami.FormLayout {
     QQC2.TextField {
         id: apiKeyField
         Kirigami.FormData.label: i18n("API key:")
-        echoMode: QQC2.TextInput.Password
+        echoMode: TextInput.Password
         selectByMouse: true
         Layout.fillWidth: true
     }
